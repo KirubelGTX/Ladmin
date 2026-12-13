@@ -1,0 +1,1 @@
+// password_manager.dart — removed. C++ password_manager.cpp handles everything now. 🔐 
