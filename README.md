@@ -44,7 +44,7 @@ NetCon daemon         ──tailscale TCP──▶  tunnel         ──▶  ph
 - `TransferState.dart` is a global singleton that keeps one persistent transfer-progress card alive across the Flutter file manager page's open/close lifecycle, for both phone-started and PC-started transfers.
 
 ### Layer-2 Networking (shared with Admin)
-- `layer2_engine.cc` writes outgoing packets to `LocalBlaster`'s inbox; `LocalBlaster.cc` is the actual framer/blaster — a background daemon (shared design with the Android side) that fires raw `0x9999` Ethernet frames via libpcap once a client picks an interface and sender/receiver MAC (or auto-picks one via `START_D_WLAN` / `START_D_AP`).
+- `layer2_engine.cc` writes outgoing packets to `LocalBlaster`'s inbox; the `LocalBlaster/` folder is the actual framer/blaster — a background daemon (shared design with the Android side) that fires raw `0x9999` Ethernet frames via libpcap once a client picks an interface and sender/receiver MAC (or auto-picks one via `START_D_WLAN` / `START_D_AP`).
 - `protocol.cc` is the traffic cop: dispatches incoming `cm:`, `FL:`, and `fo:` signals to the right handler (file transfer, active window, notifications, dancer echo, etc).
 - `wifi_controller.cc` drives WiFi scan/connect/radio control via NetworkManager over D-Bus; `connection_handler.cc` automates reconnecting to a phone-hosted `Admin-<code>` hotspot SSID; `ssid_picker.cc` is a tiny GTK popup for picking one by hand.
 - `Reconstruction.cc` is a dependency-free password re-deriver — given a master password hash and an SSID like `Admin-A1B2C3D4`, it rebuilds the exact same hotspot password that Android's `HotspotManager.kt` generates, with its own bundled SHA-256 so it compiles anywhere.
@@ -75,7 +75,7 @@ A standalone daemon under `linux/runner/NetCon/`, built and run independently of
 - `Loader.cc` stages `LocalBlaster` and other daemons from wherever they ship alongside the main binary into their `/data/admin` runtime locations, re-copying only on a hash mismatch (via `AvalancheEngine`).
 - `logs.cc` is a 200-entry ring-buffer log store exposed to Dart over FFI, fed live via `Dart_Port`.
 - `dart_bridge_init.cc` / `dart_api_dl.c` / `dart_api.h` are the shared Dart-native dynamic-linking glue that every FFI-emitting file (packets, WiFi, Bluetooth, logs...) initializes once at startup.
-- `my_application.cc` / `main.cc` are the standard GTK/Flutter-on-Linux app entry point.
+- `my_application.cc` / `main.cc` are the GTK/Flutter-on-Linux app entry point; `main.cc` first relaunches the app as root via `pkexec`, then starts `SocketManager`.
 - `xxhash.h` is the vendored XXH3 implementation used by `AvalancheEngine`.
 
 ---
@@ -120,10 +120,11 @@ ladmin/
 ├── linux/
 │   └── runner/              # Native C++ backend (GTK3 app, protocol, daemons)
 │       ├── CMakeLists.txt
+│       ├── LocalBlaster/    # Raw Layer-2 blaster daemon — sockets, file/stream transfer, pcap/USB/pipe links
 │       └── NetCon/          # Standalone Tailscale-tunnel daemon (PC + Android)
 ```
 
-*Simplified overview — see **Full File Listing** below for every file (3 folders, 73 files).*
+*Simplified overview — see **Full File Listing** below for every file (4 folders, 120 files).*
 
 ---
 
@@ -137,7 +138,7 @@ ladmin/
 | ffmpeg dev libraries | H.265 decode in `H265Decoder.cc` |
 | OpenSSL dev headers | `password_manager.cc`, `connection_handler.cc` |
 | sdbus-c++ | `wifi_controller.cc` (NetworkManager over D-Bus) |
-| libpcap | `LocalBlaster.cc` raw frame transport |
+| libpcap | `LocalBlaster/` raw frame transport |
 | Tailscale (`tailscaled`, `tailscale` binaries) | `NetCon/setup.sh` provisioning |
 | Android NDK (optional) | Only needed to cross-compile `NetCon` for the Android side |
 
@@ -190,7 +191,7 @@ No license information has been established in this project documentation. Refer
 
 ## Appendix: Full File Listing
 
-Every file in the project tree (3 folders, 73 files), one line each, grouped by folder — generated from a full directory dump so it stays in sync with what's actually on disk. Entries without a leading file-comment (mostly compiled binaries) are labeled by file type instead of guessed at.
+Every file in the project tree (4 folders, 120 files), one line each, grouped by folder — generated from a full directory dump so it stays in sync with what's actually on disk. Headers and vendored files that the dump skipped are described from their paired source file; real binaries are labeled by file type.
 
 <details>
 <summary><strong>Click to expand full file listing</strong></summary>
@@ -209,59 +210,110 @@ Every file in the project tree (3 folders, 73 files), one line each, grouped by 
 - **layer2_bridge.dart** — Dart FFI bridge to the native C++ layer2_engine/wifi_controller/BluetoothManager compiled into the Ladmin runner executable...
 - **main.dart** — Entry point and root widget for the wadmin PC-side admin tool...
 - **pc_broker.dart** — password_manager.dart — removed. C++ password_manager.cpp handles everything now. 🔐
+- **ConnectionsPage.dart** — box shows connMode (NAPPING/LAN/USB/WAN) from command-socket replies via logStream; button opens mode picker; WAN/USB send SWITCH+spinner; LOCAL lists PC interfaces via "ip link" and sends SWITCH LOCAL "<iface>" <mac> ff:ff:ff:ff:ff:ff. Working, not yet wired into main.dart nav.
 
 #### `linux/runner/`
 
 - **ActiveWindow.cc** — ActiveWindow.cc — holds the phone's currently active app/window package name for Ladmin PC side...
-- **ActiveWindow.h** — Compiled binary (content not extracted)
+- **ActiveWindow.h** — declarations for ActiveWindow.cc (the phone's active app package).
 - **AvalancheEngine.cc** — AvalancheEngine.cpp — XXH3 64-bit file integrity engine for wadmin PC side. Computes XXH3 64-bit hash of reassembled file bytes for transfer verification...
-- **AvalancheEngine.h** — Compiled binary (content not extracted)
+- **AvalancheEngine.h** — declarations for the XXH3 hash functions in AvalancheEngine.cc.
 - **CASHMEM.cc** — CASHMEM.cc - Centralized Admin Shared Memory daemon (SMD) Owns named memfd-backed shared memory blocks, hands out real fds via SCM_RIGHTS...
-- **CMakeLists.txt** — Text notes/README
+- **CMakeLists.txt** — CMake build file for the Flutter runner and its native files.
 - **DaemonSocketManager.cc** — DaemonSocketManager.cc — owns the REAL unix domain socket connections to LocalBlaster (command + message) for Ladmin PC side...
 - **FileBrowser.cc** — runner/FileBrowser.cc Implements directory listing, symlink create/resolve, and file permission (DAC) helpers for Ladmin's file manager...
-- **FileBrowser.h** — Compiled binary (content not extracted)
+- **FileBrowser.h** — declarations for the listing, symlink and permission helpers in FileBrowser.cc.
 - **FileManager.cc** — FileManager.cc — PC-side fo protocol file receiver (v1 simple, adb pull based)...
-- **FileManager.h** — Compiled binary (content not extracted)
+- **FileManager.h** — declarations for the fo: file receiver in FileManager.cc.
 - **H265Decoder.cc** — H265Decoder.cc — ffmpeg H.265/HEVC decoder wrapper for VideoManager. create() opens decoder with AV_CODEC_FLAG_LOW_DELAY (no frame buffering)...
-- **H265Decoder.h** — Compiled binary (content not extracted)
+- **H265Decoder.h** — declarations for the ffmpeg H.265 decoder wrapper in H265Decoder.cc.
 - **Loader.cc** — Loader.cc — single door for staging LocalBlaster + daemons from wherever they shipped alongside the main binary into their /data/admin runtime locations...
-- **LocalBlaster.cc** — LocalBlaster.cc — background daemon (Linux + Android)...
 - **Notification.cc** — Notification.cc — permanent desktop toast poster for Ladmin, via the standard freedesktop.org D-Bus notification service (works on KDE, GNOME, XFCE...
-- **Notification.h** — Compiled binary (content not extracted)
+- **Notification.h** — declarations for the desktop toast poster in Notification.cc.
 - **NotificationHistory.cc** — NotificationHistory.cc — permanent notification archive for Ladmin PC side. protocol.cc calls notification_handle() on every cm:NT packet...
-- **NotificationHistory.h** — Compiled binary (content not extracted)
+- **NotificationHistory.h** — declarations for the notification archive in NotificationHistory.cc.
 - **Reconstruction.cc** — Reconstruction.cc — pure math password reconstructor, zero dependencies. Given the masterPasswordHash and the full SSID (e.g...
-- **Reconstruction.h** — Compiled binary (content not extracted)
+- **Reconstruction.h** — declarations for the hotspot password reconstructor in Reconstruction.cc.
 - **SocketManager.cc** — SocketManager.cc — single unix socket manager for Ladmin PC side...
 - **VideoManager.cc** — VideoManager.cc — vd:cn / vd:sn / vd:cs handler. Spawns phoneview daemon (standalone GTK3+ffmpeg viewer) instead of decoding in-process...
-- **VideoManager.h** — Compiled binary (content not extracted)
+- **VideoManager.h** — declarations for the phoneview spawner in VideoManager.cc.
 - **clipboard_watcher.cc** — clipboard_watcher.cc — Clipboard watcher for Ladmin runner...
 - **connection_handler.cc** — connection_handler.cc — handles the rrr command coming from protocol.cc. takes the payload from cm:rrr (e.g...
-- **connection_handler.h** — Compiled binary (content not extracted)
+- **connection_handler.h** — declarations for the rrr hotspot reconnect handler in connection_handler.cc.
 - **dancer_helper.cc** — dancer_helper.cc — owns all dancer logic for Ladmin...
-- **dancer_helper.h** — Compiled binary (content not extracted)
-- **dart_api.h** — Compiled binary (content not extracted)
-- **dart_api_dl.c** — Compiled binary (content not extracted)
-- **dart_api_dl.h** — Compiled binary (content not extracted)
+- **dancer_helper.h** — declarations for the dancer echo/handshake logic in dancer_helper.cc.
+- **dart_api.h** — vendored Dart SDK header (Dart C API).
+- **dart_api_dl.c** — vendored Dart SDK source that resolves the dynamic-link Dart API at startup.
+- **dart_api_dl.h** — vendored Dart SDK header for the dynamic-link Dart API.
 - **dart_bridge_init.cc** — dart_bridge_init.cc — shared Dart API dynamic-linking setup for Ladmin...
-- **dart_native_api.h** — Compiled binary (content not extracted)
-- **dart_version.h** — Compiled binary (content not extracted)
+- **dart_native_api.h** — vendored Dart SDK header for native ports (Dart_PostCObject).
+- **dart_version.h** — vendored Dart SDK header with the Dart API version numbers.
 - **layer2_engine.cc** — layer2_engine.cc — Layer-2 packet SEND for Ladmin PC side...
 - **logs.cc** — logs.cc — simple ring buffer log store for Ladmin PC side. Stores up to 200 log entries, exposes get_log_count and get_log_entry so Dart can pull logs via FFI...
-- **main.cc** — include "my_application.h" include <gtk/gtk.h include <unistd.h
-- **my_application.cc** — include "my_application.h"
-- **my_application.h** — Compiled binary (content not extracted)
+- **main.cc** — entry point: relaunches as root via pkexec, starts SocketManager, runs the GTK app.
+- **my_application.cc** — GTK/Flutter window setup: starts Loader + WiFi monitor, X button minimizes.
+- **my_application.h** — GtkApplication class declaration for my_application.cc.
 - **password_manager.cc** — password_manager.cpp — full SHA-512 password storage in C++ using 3 locked files with majority vote...
 - **phoneview.cc** — phoneview.cc — standalone phone screen viewer for Ladmin PC side. Opens a resizable GTK3 window, mmaps ONE CASHMEM block, and renders frames as they arrive...
 - **protocol.cc** — protocol.cc — PC-side protocol traffic cop. receives cm:drq, cm:ech, FL:, fo: signals from Android and dispatches to the right handler...
-- **protocol.h** — Compiled binary (content not extracted)
+- **protocol.h** — declarations for the protocol traffic cop in protocol.cc (protocol_handle).
 - **ssid_picker.cc** — ssid_picker.cc — tiny standalone popup tool for Ladmin...
-- **usbc.c** — Compiled binary (content not extracted)
-- **usbc.h** — Compiled binary (content not extracted)
+- **usbc.c** — PC-side raw USB bulk client source, built into usbc.so.
+- **usbc.h** — declarations for the PC-side USB bulk client in usbc.c.
 - **usbc.so** — Compiled native shared library (binary)
 - **wifi_controller.cc** — wifi_controller.cc — WiFi radio control, scanning, and connecting for Ladmin PC side, via NetworkManager over D-Bus (system bus)...
-- **xxhash.h** — Compiled binary (content not extracted)
+- **xxhash.h** — vendored XXH3 hash library used by AvalancheEngine.
+
+#### `linux/runner/LocalBlaster/`
+
+- **AutoStart.cc** — START_D_WLAN / START_D_AP and the startup "auto" file: skip the manual questions.
+- **AutoStart.h** — handle_auto_start + check_auto_file declarations.
+- **BigChunk.cc** — big mode (>500MB) sender helper: loads one 500MB chunk into a 505MB buffer.
+- **BigChunk.h** — load_big_chunk declaration.
+- **BlastSend.cc** — builds frames and sends one payload per lane: 0x9999 handshake, 0x9997 file data, 0x9996 speed test, messages.
+- **BlastSend.h** — declarations of the blast_* send functions.
+- **CashMem.cc** — talks to the CASHMEM daemon: gets fds, maps/unmaps all 10 stream blocks, keeper retry loop.
+- **CashMem.h** — StreamBlock struct, shared stream blocks, their locks, CASHMEM function declarations.
+- **Commands.cc** — runs every command-socket line through the state machine and blasts message-socket payloads.
+- **Commands.h** — handle_command_data + handle_message_data declarations.
+- **Config.h** — all #define constants: ethertypes, paths, stream sizes, USB types, file-transfer sizes.
+- **FileRecv.cc** — receiver timer: checks batches, sends BOK/DN/PR/PC, flushes finished chunks to disk.
+- **FileRecv.h** — ft_timer_thread_func declaration.
+- **FileSend.cc** — file sender: loads file, sends one batch per call + BEND, controls/join transfer threads.
+- **FileSend.h** — sender side declarations (send thread control, packet builder, batch sender).
+- **Globals.cc** — defines the shared state and reset_file_transfer_state().
+- **Globals.h** — extern declarations of shared state (macs, ft* transfer state, big mode, clients, sniff thread).
+- **HashDisk.cc** — receiver workers: XXH64 verify thread + batch writer thread into the receive buffer.
+- **HashDisk.h** — HashTask/DiskTask structs, their queues and worker declarations.
+- **Listener.cc** — receive loop: reads pcap/USB packets and routes them by lane and mode.
+- **Listener.h** — blast_listener_thread declaration.
+- **MacParse.cc** — parses numbers/MACs, reads an interface MAC from the kernel, reads receiver.txt.
+- **MacParse.h** — declarations of number/MAC parsing + interface MAC lookup.
+- **Main.cc** — entry point: socket dir + both listen sockets, background threads, main select() loop.
+- **ModeState.cc** — owns the global "mode" state machine variable and mode_name().
+- **ModeState.h** — Mode enum + extern mode + mode_name() declaration.
+- **Pack24.cc** — packs/unpacks 24-bit big-endian numbers for packet headers.
+- **Pack24.h** — declarations of pack_uint24 / unpack_uint24.
+- **PcapLink.cc** — owns the libpcap capture + transmit handles and lists/finds/opens interfaces.
+- **PcapLink.h** — declarations of the pcap handles, safe send, interface list/find/open.
+- **PipeLink.cc** — wire over the NetCon pipe socket: typed packets as [type][len hi][len lo][data], reconnects forever (3s sleeps).
+- **PipeLink.h** — declarations for the NetCon pipe wire: pipe_send, pipe_recv, pipe_link_start.
+- **README.txt** — the folder's own file list, build steps, observed problems, built/left notes.
+- **SendAll.cc** — reliable send, best-effort send, progress lines, stream debug lines, sampled packet logs.
+- **SendAll.h** — declarations of the socket send + client broadcast helpers.
+- **SpeedTest.cc** — two-phase link speed test (5s flood forward, then backward) on the 0x9996 lane.
+- **SpeedTest.h** — speed test state + sender/handler declarations.
+- **StreamRecv.cc** — reassembles incoming stream chunks and writes finished frames into the incoming rings (async writer).
+- **StreamRecv.h** — incoming stream writer queue state + function declarations.
+- **StreamSend.cc** — reads frames from outgoing rings, chops them into chunks and sends them (async worker).
+- **StreamSend.h** — outgoing stream job queue state + function declarations.
+- **Unfinished.cc** — saves/reads/deletes unfinishedN.txt, saves partial downloads, restarts from saved state.
+- **Unfinished.h** — UnfinishedState struct + resume function declarations.
+- **UsbLink.cc** — defines the USB link state (LOCAL pcap vs USB switch).
+- **UsbLink.h** — LinkMode enum + g_linkMode + usbc.so function pointers (extern).
+- **Watchdog.cc** — aborts any transfer idle for more than 10s and returns to BLASTING.
+- **Watchdog.h** — ft_watchdog_thread_func declaration.
+- **build.sh** — builds static libpcap with the NDK, then compiles every .cc here into build/LocalBlaster.
 
 #### `linux/runner/NetCon/`
 

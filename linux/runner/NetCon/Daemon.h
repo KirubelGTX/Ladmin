@@ -39,10 +39,27 @@ private:
     int createListenSocket();
     void acceptLoop();
     void tcpReaderLoop(int fd);
-    void transitionToConnected(int fd);
+    void transitionToConnected(int fd, bool isClientRole);
     void transitionToIdle();
     void transitionToListening();
     void onLocalData(const std::string& data);
     void commandListenLoop();
+    void pingAttemptThread();
     std::atomic<long> nextPingTime_{0};
+    std::atomic<bool> pingInFlight_{false};
+
+    // heartbeat (separate socket from the data link) — client role sends
+    // "ping\n" every heartbeatIntervalSec_ and expects "pong\n" back within
+    // heartbeatTimeoutSec_; server role accepts and replies to pings.
+    // on timeout/disconnect, drops the DATA link too and goes back to pinging.
+    void heartbeatClientLoop();
+    void heartbeatServerListenLoop();
+    void heartbeatServerConnLoop(int fd);
+    void stopHeartbeat();
+    std::atomic<int> heartbeatFd_{-1};
+    std::atomic<int> heartbeatListenFd_{-1};
+    std::atomic<bool> heartbeatRunning_{false};
+    std::atomic<long> lastPongTime_{0};
+    static constexpr int heartbeatIntervalSec_ = 2;
+    static constexpr int heartbeatTimeoutSec_ = 6;
 };

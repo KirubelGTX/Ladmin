@@ -29,6 +29,7 @@
 static std::string g_mode;      // "video" or "image"
 static std::string g_codec;     // "raw" or "h265"
 static std::string g_blockName; // e.g. vd_stream_in
+static uint32_t g_wantedFrameId = 0; // 0 = not filtering (video mode / no id given)
 
 static uint8_t* g_ringPtr  = nullptr;
 static size_t   g_ringSize = 0;
@@ -304,7 +305,9 @@ static void handle_ring_frame(const uint8_t* frame, uint32_t frameLen) {
     }
 }
 
-// function:render_last_frame — walks the whole ring once, keeps the last complete frame, renders it. calls: handle_ring_frame.
+// function:render_last_frame — walks the ring once. if g_wantedFrameId is set,
+// finds that exact frame (by its 4-byte id prefix) and renders only that one;
+// otherwise falls back to the last complete frame (old behavior). calls: handle_ring_frame.
 static void render_last_frame() {
     if (!g_ringPtr || g_ringSize <= STREAM_HEADER_SIZE) return;
     uint32_t wp = 0;
@@ -315,6 +318,8 @@ static void render_last_frame() {
     uint32_t pos = 0;
     const uint8_t* lastFrame = nullptr;
     uint32_t lastLen = 0;
+    const uint8_t* wantedFrame = nullptr;
+    uint32_t wantedLen = 0;
     while (pos != wp) {
         if (pos + 4 > ringSize) { pos = 0; if (pos == wp) break; }
         uint32_t frameLen = 0;
@@ -329,8 +334,20 @@ static void render_last_frame() {
         if (pos + frameLen > ringSize) { pos = 0; if (pos == wp) break; }
         lastFrame = ring + pos;
         lastLen = frameLen;
+        if (g_wantedFrameId != 0 && frameLen >= 4) {
+            uint32_t thisId = 0;
+            memcpy(&thisId, ring + pos, 4);
+            if (thisId == g_wantedFrameId) {
+                wantedFrame = ring + pos;
+                wantedLen = frameLen;
+            }
+        }
         pos += frameLen;
         if (pos >= ringSize) pos = 0;
+    }
+    if (g_wantedFrameId != 0) {
+        if (wantedFrame && wantedLen > 0) handle_ring_frame(wantedFrame, wantedLen);
+        return;
     }
     if (lastFrame && lastLen > 0) handle_ring_frame(lastFrame, lastLen);
 }
@@ -458,13 +475,14 @@ static gboolean on_draw(GtkWidget* widget, cairo_t* cr, gpointer user_data) {
 
 // function:main — parses argv, opens GTK window, maps block, starts poll timer. calls: gtk_init, map_block, render_last_frame, gtk_main.
 int main(int argc, char** argv) {
-    if (argc != 4) {
-        fprintf(stderr, "usage: %s <video|image> <raw|h265> <block>\n", argv[0]);
+    if (argc != 4 && argc != 5) {
+        fprintf(stderr, "usage: %s <video|image> <raw|h265> <block> [wantedFrameId]\n", argv[0]);
         return 1;
     }
     g_mode = argv[1];
     g_codec = argv[2];
     g_blockName = argv[3];
+    if (argc == 5) g_wantedFrameId = (uint32_t)strtoul(argv[4], nullptr, 10);
 
     if (g_mode != "video" && g_mode != "image") {
         fprintf(stderr, "mode must be video or image\n");
@@ -514,7 +532,16 @@ int main(int argc, char** argv) {
 
     map_block();
     if (g_mode == "image") {
-        render_last_frame();
+        if (g_wantedFrameId != 0) {
+            // retry up to 3s for the exact requested frame to land in the ring
+            for (int i = 0; i < 30; i++) {
+                render_last_frame();
+                if (g_frameShared) break;
+                usleep(100000);
+            }
+        } else {
+            render_last_frame();
+        }
     }
     {
         uint32_t wp = 0;

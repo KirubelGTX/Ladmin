@@ -44,40 +44,22 @@ add_executable(${BINARY_NAME}
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
-# LocalBlaster — standalone AF_PACKET relay binary, identical to the phone
-# side's LocalBlaster. Copied by user into linux/runner/LocalBlaster.cc.
-# Links against the vendored pcap_static built from libpcap/ above, not system libpcap.
-add_executable(LocalBlaster "LocalBlaster.cc")
-target_include_directories(LocalBlaster PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/libpcap"
-    "${CMAKE_CURRENT_BINARY_DIR}/libpcap"
+# LocalBlaster — built by its own build.sh (many small files, own static libpcap), binary copied to the build root.
+file(GLOB LOCALBLASTER_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/LocalBlaster/*.cc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/LocalBlaster/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/LocalBlaster/build.sh"
 )
-
-# xxHash is embedded directly through XXH_INLINE_ALL in LocalBlaster.cc.
-# Keep the standalone daemon optimized because hashing runs on every payload.
-target_compile_options(LocalBlaster PRIVATE -O3)
-
-if (BUILD_WITH_LIBNL)
-    # libpcap's Linux backend calls into libnl/libnl-genl (nl80211) monitor-mode
-    # support) when BUILD_WITH_LIBNL is ON. pcap_static doesn't declare that
-    # link dependency outward, so we pull it in ourselves or the final link
-    # fails with "undefined reference to nl_socket_alloc" and friends.
-    pkg_check_modules(LIBNL REQUIRED libnl-3.0 libnl-genl-3.0)
-    target_link_libraries(LocalBlaster PRIVATE
-        -Wl,-Bstatic
-        pcap_static
-        -Wl,-Bdynamic
-        ${LIBNL_LIBRARIES}
-        pthread
-    )
-    target_link_options(LocalBlaster PRIVATE -static-libgcc)
-    target_link_directories(LocalBlaster PRIVATE ${LIBNL_LIBRARY_DIRS})
-else()
-    target_link_libraries(LocalBlaster PRIVATE pcap_static)
-endif()
-
-target_link_options(LocalBlaster PRIVATE -static-libstdc++)
+add_custom_command(
+    OUTPUT "${CMAKE_BINARY_DIR}/LocalBlaster"
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/LocalBlaster/build.sh"
+    COMMAND ${CMAKE_COMMAND} -E copy
+        "${CMAKE_CURRENT_SOURCE_DIR}/LocalBlaster/build/LocalBlaster"
+        "${CMAKE_BINARY_DIR}/LocalBlaster"
+    DEPENDS ${LOCALBLASTER_SOURCES}
+    VERBATIM
+)
+add_custom_target(LocalBlaster ALL DEPENDS "${CMAKE_BINARY_DIR}/LocalBlaster")
 
 # CASHMEM — standalone static executable, Centralized Admin Shared Memory daemon.
 # No pcap, no openssl, no sdbus — pure POSIX only.

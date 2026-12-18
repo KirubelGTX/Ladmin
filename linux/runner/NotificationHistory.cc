@@ -213,25 +213,44 @@ static std::string grab_notif_frame(uint32_t expectedId) {
     if (!ensure_notif_in_mapped()) return "";
     size_t   ringSize = g_clipInSize - STREAM_HEADER_SIZE;
     uint8_t* ring     = g_clipInPtr + STREAM_HEADER_SIZE;
-    uint32_t writePos = 0;
-    memcpy(&writePos, g_clipInPtr, sizeof(uint32_t));
-    uint32_t pos = 0;
-    while (pos != writePos) {
-        if (pos + 4 > ringSize) { pos = 0; if (pos == writePos) break; }
-        uint32_t frameLen = 0;
-        memcpy(&frameLen, ring + pos, sizeof(uint32_t));
-        if (frameLen == 0 || frameLen > ringSize) break;
-        pos += 4;
-        if (pos + frameLen > ringSize) pos = 0;
-        if (frameLen >= 4) {
-            uint32_t thisId = 0;
-            memcpy(&thisId, ring + pos, sizeof(uint32_t));
-            if (thisId == expectedId) {
-                return std::string((const char*)(ring + pos + 4), frameLen - 4);
+
+    for (int attempt = 0; attempt < 20; attempt++) {
+        uint32_t seqBefore = 0;
+        memcpy(&seqBefore, g_clipInPtr + 4, sizeof(uint32_t));
+        if (seqBefore & 1) { usleep(500); continue; }
+
+        uint32_t writePos = 0;
+        memcpy(&writePos, g_clipInPtr, sizeof(uint32_t));
+
+        std::string found;
+        bool foundIt = false;
+
+        uint32_t pos = 0;
+        while (pos != writePos) {
+            if (pos + 4 > ringSize) { pos = 0; if (pos == writePos) break; }
+            uint32_t frameLen = 0;
+            memcpy(&frameLen, ring + pos, sizeof(uint32_t));
+            if (frameLen == 0 || frameLen > ringSize) break;
+            pos += 4;
+            if (pos + frameLen > ringSize) pos = 0;
+            if (frameLen >= 4) {
+                uint32_t thisId = 0;
+                memcpy(&thisId, ring + pos, sizeof(uint32_t));
+                if (thisId == expectedId) {
+                    found.assign((const char*)(ring + pos + 4), frameLen - 4);
+                    foundIt = true;
+                    break;
+                }
             }
+            pos += frameLen;
+            if (pos >= ringSize) pos = 0;
         }
-        pos += frameLen;
-        if (pos >= ringSize) pos = 0;
+
+        uint32_t seqAfter = 0;
+        memcpy(&seqAfter, g_clipInPtr + 4, sizeof(uint32_t));
+        if (seqAfter != seqBefore) { usleep(500); continue; }
+
+        return foundIt ? found : "";
     }
     return "";
 }
@@ -243,27 +262,44 @@ static std::vector<uint8_t> grab_video_frame(uint32_t expectedId) {
     if (!ensure_video_in_mapped()) return {};
     size_t   ringSize = g_videoInSize - STREAM_HEADER_SIZE;
     uint8_t* ring     = g_videoInPtr + STREAM_HEADER_SIZE;
-    uint32_t writePos = 0;
-    memcpy(&writePos, g_videoInPtr, sizeof(uint32_t));
-    uint32_t pos = 0;
-    while (pos != writePos) {
-        if (pos + 4 > ringSize) { pos = 0; if (pos == writePos) break; }
-        uint32_t frameLen = 0;
-        memcpy(&frameLen, ring + pos, sizeof(uint32_t));
-        if (frameLen == 0 || frameLen > ringSize) break;
-        pos += 4;
-        if (pos + frameLen > ringSize) pos = 0;
-        if (frameLen >= 4) {
-            uint32_t thisId = 0;
-            memcpy(&thisId, ring + pos, sizeof(uint32_t));
-            if (thisId == expectedId) {
-                std::vector<uint8_t> out(frameLen - 4);
-                memcpy(out.data(), ring + pos + 4, frameLen - 4);
-                return out;
+
+    for (int attempt = 0; attempt < 20; attempt++) {
+        uint32_t seqBefore = 0;
+        memcpy(&seqBefore, g_videoInPtr + 4, sizeof(uint32_t));
+        if (seqBefore & 1) { usleep(500); continue; }
+
+        uint32_t writePos = 0;
+        memcpy(&writePos, g_videoInPtr, sizeof(uint32_t));
+
+        std::vector<uint8_t> found;
+        bool foundIt = false;
+
+        uint32_t pos = 0;
+        while (pos != writePos) {
+            if (pos + 4 > ringSize) { pos = 0; if (pos == writePos) break; }
+            uint32_t frameLen = 0;
+            memcpy(&frameLen, ring + pos, sizeof(uint32_t));
+            if (frameLen == 0 || frameLen > ringSize) break;
+            pos += 4;
+            if (pos + frameLen > ringSize) pos = 0;
+            if (frameLen >= 4) {
+                uint32_t thisId = 0;
+                memcpy(&thisId, ring + pos, sizeof(uint32_t));
+                if (thisId == expectedId) {
+                    found.assign(ring + pos + 4, ring + pos + 4 + (frameLen - 4));
+                    foundIt = true;
+                    break;
+                }
             }
+            pos += frameLen;
+            if (pos >= ringSize) pos = 0;
         }
-        pos += frameLen;
-        if (pos >= ringSize) pos = 0;
+
+        uint32_t seqAfter = 0;
+        memcpy(&seqAfter, g_videoInPtr + 4, sizeof(uint32_t));
+        if (seqAfter != seqBefore) { usleep(500); continue; }
+
+        return foundIt ? found : std::vector<uint8_t>{};
     }
     return {};
 }

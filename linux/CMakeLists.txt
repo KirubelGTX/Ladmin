@@ -103,7 +103,9 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 # binary — daemon_manager.cc expects LocalBlaster next to itself, and
 # wifi_controller.cc launches ssid_picker as a subprocess from the same folder.
 # usbc.so must sit next to ladmin so Loader.cc's selfDir/usbc.so path resolves.
-install(TARGETS LocalBlaster ssid_picker CASHMEM netcon RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
+install(TARGETS ssid_picker CASHMEM netcon RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
+  COMPONENT Runtime)
+install(PROGRAMS "${CMAKE_BINARY_DIR}/LocalBlaster" DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
 install(TARGETS usbc LIBRARY DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)

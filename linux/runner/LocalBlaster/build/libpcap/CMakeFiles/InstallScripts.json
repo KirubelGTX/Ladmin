@@ -1,0 +1,9 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/Arch/project/ladmin/linux/runner/LocalBlaster/build/libpcap/cmake_install.cmake",
+		"/home/Arch/project/ladmin/linux/runner/LocalBlaster/build/libpcap/testprogs/cmake_install.cmake",
+		"/home/Arch/project/ladmin/linux/runner/LocalBlaster/build/libpcap/testprogs/fuzz/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

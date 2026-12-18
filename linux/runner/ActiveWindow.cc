@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <vector>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -188,41 +189,56 @@ static void grab_icon_frame(uint32_t expectedId) {
     if (!ensure_video_in_mapped()) return;
 
     uint8_t* base     = (uint8_t*)g_videoInPtr;
-    size_t   total    = g_videoInSize;
-    size_t   ringSize = total - STREAM_HEADER_SIZE;
+    size_t   ringSize = g_videoInSize - STREAM_HEADER_SIZE;
     uint8_t* ring     = base + STREAM_HEADER_SIZE;
 
-    uint32_t writePos = 0;
-    memcpy(&writePos, base, sizeof(uint32_t));
+    for (int attempt = 0; attempt < 20; attempt++) {
+        uint32_t seqBefore = 0;
+        memcpy(&seqBefore, base + 4, sizeof(uint32_t));
+        if (seqBefore & 1) { usleep(500); continue; }
 
-    uint32_t pos = 0;
-    while (pos != writePos) {
-        if (pos + 4 > ringSize) { pos = 0; if (pos == writePos) break; }
-        uint32_t frameLen = 0;
-        memcpy(&frameLen, ring + pos, sizeof(uint32_t));
-        if (frameLen == 0 || frameLen > ringSize) break;
-        pos += 4;
-        if (pos + frameLen > ringSize) pos = 0;
+        uint32_t writePos = 0;
+        memcpy(&writePos, base, sizeof(uint32_t));
 
-        if (frameLen >= 4) {
-            uint32_t thisId = 0;
-            memcpy(&thisId, ring + pos, sizeof(uint32_t));
-            if (thisId == expectedId) {
-                // found it — push PNG bytes (skip 4-byte id prefix) to Dart 🖼️
-                size_t pngLen = frameLen - 4;
-                uint8_t* pngData = ring + pos + 4;
+        std::vector<uint8_t> found;
+        bool foundIt = false;
 
-                Dart_CObject obj;
-                obj.type = Dart_CObject_kTypedData;
-                obj.value.as_typed_data.type   = Dart_TypedData_kUint8;
-                obj.value.as_typed_data.length = (intptr_t)pngLen;
-                obj.value.as_typed_data.values = pngData;
-                Dart_PostCObject_DL(g_iconPort, &obj);
-                break;
+        uint32_t pos = 0;
+        while (pos != writePos) {
+            if (pos + 4 > ringSize) { pos = 0; if (pos == writePos) break; }
+            uint32_t frameLen = 0;
+            memcpy(&frameLen, ring + pos, sizeof(uint32_t));
+            if (frameLen == 0 || frameLen > ringSize) break;
+            pos += 4;
+            if (pos + frameLen > ringSize) pos = 0;
+
+            if (frameLen >= 4) {
+                uint32_t thisId = 0;
+                memcpy(&thisId, ring + pos, sizeof(uint32_t));
+                if (thisId == expectedId) {
+                    size_t pngLen = frameLen - 4;
+                    found.assign(ring + pos + 4, ring + pos + 4 + pngLen);
+                    foundIt = true;
+                    break;
+                }
             }
+            pos += frameLen;
+            if (pos >= ringSize) pos = 0;
         }
-        pos += frameLen;
-        if (pos >= ringSize) pos = 0;
+
+        uint32_t seqAfter = 0;
+        memcpy(&seqAfter, base + 4, sizeof(uint32_t));
+        if (seqAfter != seqBefore) { usleep(500); continue; }
+
+        if (foundIt) {
+            Dart_CObject obj;
+            obj.type = Dart_CObject_kTypedData;
+            obj.value.as_typed_data.type   = Dart_TypedData_kUint8;
+            obj.value.as_typed_data.length = (intptr_t)found.size();
+            obj.value.as_typed_data.values = found.data();
+            Dart_PostCObject_DL(g_iconPort, &obj);
+        }
+        return;
     }
 }
 
@@ -286,6 +302,14 @@ static void icon_listener_loop() {
 extern "C" __attribute__((visibility("default"))) void active_window_handle(const char* payload) {
     std::string full(payload);
 
+    if (full == "[locked]" || full == "[unlocked]") {
+        if (g_iconPort != ILLEGAL_PORT) {
+            Dart_CObject nullObj;
+            nullObj.type = Dart_CObject_kNull;
+            Dart_PostCObject_DL(g_iconPort, &nullObj);
+        }
+    }
+
     // parse appName:packageName:WxH:frameId — strip last two parts 🎯
     std::string textPart = full;
     size_t lastColon = full.rfind(':');
@@ -299,6 +323,10 @@ extern "C" __attribute__((visibility("default"))) void active_window_handle(cons
                 g_wantedFrameId.store(frameId);
                 if (g_lastArrivedFrameId.load() == frameId) {
                     grab_icon_frame(frameId);
+                } else if (g_iconPort != ILLEGAL_PORT) {
+                    Dart_CObject nullObj;
+                    nullObj.type = Dart_CObject_kNull;
+                    Dart_PostCObject_DL(g_iconPort, &nullObj);
                 }
             }
             // also strip the WxH part before frameId

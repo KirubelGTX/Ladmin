@@ -149,11 +149,11 @@ static void receive_loop_raw(int fd, const char* label, bool useProtocol, std::a
         ssize_t n = read(fd, buf, sizeof(buf) - 1);
         if (n <= 0) {
             pusher(std::string("🔌 DaemonSocketManager: ") + label + " socket closed");
-            close(fd);
             if (fdPtr != nullptr) {
                 int expected = fd;
                 fdPtr->compare_exchange_strong(expected, -1);
             }
+            close(fd);
             g_connected.store(false);
             break;
         }
@@ -226,9 +226,9 @@ static void supervisorLoop() {
         {
             std::lock_guard<std::mutex> lock(g_connectMutex);
             int m = g_messageFd.exchange(-1);
-            if (m != -1) close(m);
+            if (m != -1) shutdown(m, SHUT_RDWR);
             int c = g_commandFd.exchange(-1);
-            if (c != -1) close(c);
+            if (c != -1) shutdown(c, SHUT_RDWR);
             g_connected.store(false);
         }
 
@@ -292,9 +292,9 @@ extern "C" __attribute__((visibility("default"))) bool daemon_socket_is_connecte
 extern "C" __attribute__((visibility("default"))) void daemon_socket_reset_and_clean() {
     std::lock_guard<std::mutex> lock(g_connectMutex);
     int m = g_messageFd.exchange(-1);
-    if (m != -1) close(m);
+    if (m != -1) shutdown(m, SHUT_RDWR);
     int c = g_commandFd.exchange(-1);
-    if (c != -1) close(c);
+    if (c != -1) shutdown(c, SHUT_RDWR);
     g_connected.store(false);
     unlink(COMMAND_SOCKET_PATH);
     unlink(MESSAGE_SOCKET_PATH);

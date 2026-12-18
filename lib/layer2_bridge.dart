@@ -173,9 +173,9 @@ class Layer2Bridge {
   // get:activeWindowStream — broadcast stream of the phone's currently active app, live 📱
   Stream<String> get activeWindowStream => _activeWindowController.stream;
 
-  final StreamController<Uint8List> _activeWindowIconController = StreamController<Uint8List>.broadcast();
-  // get:activeWindowIconStream — broadcast stream of the phone's current app icon PNG bytes 🖼️
-  Stream<Uint8List> get activeWindowIconStream => _activeWindowIconController.stream;
+  final StreamController<Uint8List?> _activeWindowIconController = StreamController<Uint8List?>.broadcast();
+  // get:activeWindowIconStream — broadcast stream of the phone's current app icon PNG bytes, or null to show default 🖼️
+  Stream<Uint8List?> get activeWindowIconStream => _activeWindowIconController.stream;
 
   final StreamController<String> _notificationController = StreamController<String>.broadcast();
   // get:notificationStream — broadcast stream of new notifications as "pkg|content|timestamp|hasImage", live 🔔
@@ -275,7 +275,11 @@ class Layer2Bridge {
     _registerActiveWindowPort(_activeWindowPort!.sendPort.nativePort);
 
     _activeWindowIconPort = RawReceivePort((dynamic msg) {
-      if (msg is Uint8List && msg.isNotEmpty) _activeWindowIconController.add(msg);
+      if (msg == null) {
+        _activeWindowIconController.add(null);
+      } else if (msg is Uint8List && msg.isNotEmpty) {
+        _activeWindowIconController.add(msg);
+      }
     });
     _registerActiveWindowIconPort(_activeWindowIconPort!.sendPort.nativePort);
 

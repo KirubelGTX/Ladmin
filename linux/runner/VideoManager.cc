@@ -46,7 +46,7 @@ static void kill_pid_ref(std::atomic<pid_t>& pidRef) {
 }
 
 // function:spawn_one — fork+exec phoneview <mode> <codec> <block>. returns child pid or -1. calls: fork, execl, _exit.
-static pid_t spawn_one(const char* mode, const char* codec, const char* block) {
+static pid_t spawn_one(const char* mode, const char* codec, const char* block, const char* frameId) {
     std::string path = find_phoneview_path();
     if (path.empty()) {
         fprintf(stderr, "[VideoManager] phoneview binary not found\n");
@@ -55,7 +55,8 @@ static pid_t spawn_one(const char* mode, const char* codec, const char* block) {
     pid_t p = fork();
     if (p < 0) return -1;
     if (p == 0) {
-        execl(path.c_str(), "phoneview", mode, codec, block, (char*)nullptr);
+        if (frameId) execl(path.c_str(), "phoneview", mode, codec, block, frameId, (char*)nullptr);
+        else execl(path.c_str(), "phoneview", mode, codec, block, (char*)nullptr);
         _exit(127);
     }
     return p;
@@ -68,17 +69,27 @@ __attribute__((visibility("default"))) void video_manager_handle_cn(const char* 
     (void)payload;
     std::lock_guard<std::mutex> lock(g_spawnMutex);
     kill_pid_ref(g_videoPid);
-    pid_t p = spawn_one("video", "h265", "vd_stream_in");
+    pid_t p = spawn_one("video", "h265", "vd_stream_in", nullptr);
     if (p > 0) g_videoPid = p;
 }
 
 // function:video_manager_handle_sn — vd:sn one-shot. no-op if video daemon running (renders snapshot anyway). else spawn image daemon. calls: kill_pid_ref, spawn_one.
 __attribute__((visibility("default"))) void video_manager_handle_sn(const char* payload) {
-    (void)payload;
     std::lock_guard<std::mutex> lock(g_spawnMutex);
     if (g_videoPid.load() > 0) return;
     kill_pid_ref(g_imagePid);
-    pid_t p = spawn_one("image", "h265", "vd_stream_in");
+
+    std::string frameIdStr;
+    if (payload) {
+        std::string p(payload);
+        size_t open = p.find('[');
+        size_t close = p.find(']', open);
+        if (open != std::string::npos && close != std::string::npos && close > open) {
+            frameIdStr = p.substr(open + 1, close - open - 1);
+        }
+    }
+
+    pid_t p = spawn_one("image", "h265", "vd_stream_in", frameIdStr.empty() ? nullptr : frameIdStr.c_str());
     if (p > 0) g_imagePid = p;
 }
 

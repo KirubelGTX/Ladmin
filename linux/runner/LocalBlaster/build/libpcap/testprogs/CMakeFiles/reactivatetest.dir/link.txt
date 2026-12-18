@@ -1,0 +1,1 @@
+/usr/bin/cc -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/reactivatetest.dir/link.d CMakeFiles/reactivatetest.dir/reactivatetest.c.o -o ../run/reactivatetest  ../libpcap.a

@@ -1,0 +1,1 @@
+/usr/bin/cc -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/findalldevstest-perf.dir/link.d "CMakeFiles/findalldevstest-perf.dir/findalldevstest-perf.c.o" -o ../run/findalldevstest-perf  ../libpcap.a

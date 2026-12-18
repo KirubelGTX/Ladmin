@@ -1,0 +1,1 @@
+/usr/bin/cc -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/writecaptest.dir/link.d CMakeFiles/writecaptest.dir/writecaptest.c.o -o ../run/writecaptest  ../libpcap.a

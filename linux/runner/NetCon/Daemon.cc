@@ -1,5 +1,5 @@
 // Daemon.cc
-// Implements Daemon: window scheduler picks a random ping per 5-min window,
+// Implements Daemon: window scheduler picks a random ping per 2s window,
 // tries TCP connect to peer; success → CONNECTED, fail → LISTENING.
 // Accept thread and reader thread run detached and self-exit on state change.
 // Unix socket lives at /data/admin/NetCon/pipe via SocketManager.
@@ -21,11 +21,11 @@
 #define NETCON_DIR   "/data/admin/NetCon"
 #define PIPE_PATH    "/data/admin/NetCon/pipe"
 
-// function:windowSeconds — reads NETCON_WINDOW_SEC env override (min 5s), defaults to 300s. calls: getenv, atol.
+// function:windowSeconds — reads NETCON_WINDOW_SEC env override (min 1s), defaults to 2s. calls: getenv, atol.
 static long windowSeconds() {
     const char* e = getenv("NETCON_WINDOW_SEC");
-    if (e) { long v = atol(e); return v < 5 ? 5 : v; }
-    return 15;
+    if (e) { long v = atol(e); return v < 1 ? 1 : v; }
+    return 2;
 }
 
 // function:Daemon — stores config, no side effects. calls: nothing.
@@ -122,8 +122,8 @@ int Daemon::createListenSocket() {
     return fd;
 }
 
-// function:transitionToConnected — mutex-guarded: closes listen fd if any, sets state CONNECTED, stores tcp fd, spawns reader thread. calls: close, std::thread.
-void Daemon::transitionToConnected(int fd) {
+// function:transitionToConnected — mutex-guarded: closes listen fd if any, sets state CONNECTED, stores tcp fd, spawns reader thread + the matching heartbeat role. calls: close, std::thread.
+void Daemon::transitionToConnected(int fd, bool isClientRole) {
     std::lock_guard<std::mutex> lk(fdMutex_);
     if (state_.load() == State::CONNECTED) { close(fd); return; }
     if (listenFd_ >= 0) { close(listenFd_); listenFd_ = -1; }
@@ -131,10 +131,19 @@ void Daemon::transitionToConnected(int fd) {
     tcpFd_ = fd;
     fprintf(stderr, "[netcon] → CONNECTED\n");
     std::thread(&Daemon::tcpReaderLoop, this, fd).detach();
+
+    heartbeatRunning_ = true;
+    lastPongTime_ = 0;
+    if (isClientRole) {
+        std::thread(&Daemon::heartbeatClientLoop, this).detach();
+    } else {
+        std::thread(&Daemon::heartbeatServerListenLoop, this).detach();
+    }
 }
 
-// function:transitionToIdle — mutex-guarded: closes both fds, sets state IDLE. calls: close.
+// function:transitionToIdle — mutex-guarded: closes both fds, sets state IDLE, stops heartbeat. calls: close, stopHeartbeat.
 void Daemon::transitionToIdle() {
+    stopHeartbeat();
     std::lock_guard<std::mutex> lk(fdMutex_);
     if (tcpFd_ >= 0) { close(tcpFd_); tcpFd_ = -1; }
     if (listenFd_ >= 0) { close(listenFd_); listenFd_ = -1; }
@@ -156,7 +165,7 @@ void Daemon::acceptLoop() {
 
         int fd = accept(lfd, nullptr, nullptr);
         if (fd < 0) return;  // listen fd closed by ping or shutdown
-        transitionToConnected(fd);
+        transitionToConnected(fd, false); // accepted inbound → server role
         return;  // one connection only, thread exits
     }
 }
@@ -174,6 +183,135 @@ void Daemon::tcpReaderLoop(int fd) {
     transitionToListening(); // immediately become a server again for the next connection
 }
 
+// function:pingAttemptThread — runs tryConnectPeer() off the window-scheduler
+// thread so a slow/stuck connect attempt never eats the 2s window. guarded by
+// pingInFlight_ so only one attempt runs at a time; clears the flag when done
+// whatever the outcome. calls: tryConnectPeer, transitionToConnected, transitionToListening.
+void Daemon::pingAttemptThread() {
+    int fd = tryConnectPeer();
+    if (fd >= 0) {
+        transitionToConnected(fd, true); // our own outbound connect → client role
+    } else {
+        transitionToListening();
+    }
+    pingInFlight_ = false;
+}
+
+// function:stopHeartbeat — signals heartbeat threads to exit and closes their fds. calls: close.
+void Daemon::stopHeartbeat() {
+    heartbeatRunning_ = false;
+    int hfd = heartbeatFd_.exchange(-1);
+    if (hfd >= 0) close(hfd);
+    int hlfd = heartbeatListenFd_.exchange(-1);
+    if (hlfd >= 0) close(hlfd);
+}
+
+// function:heartbeatClientLoop — client role: connects to peer's heartbeatPort,
+// sends "ping\n" every heartbeatIntervalSec_, expects "pong\n" within
+// heartbeatTimeoutSec_. on failure to connect or timeout, drops the data link
+// too and goes back to pinging. calls: resolvePeerIp, socket, connect, send, recv,
+// transitionToIdle, transitionToListening.
+void Daemon::heartbeatClientLoop() {
+    std::string ip = resolvePeerIp();
+    if (ip.empty()) { transitionToIdle(); transitionToListening(); return; }
+
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { transitionToIdle(); transitionToListening(); return; }
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(cfg_.heartbeatPort);
+    if (inet_pton(AF_INET, ip.c_str(), &addr.sin_addr) != 1) {
+        close(fd);
+        transitionToIdle();
+        transitionToListening();
+        return;
+    }
+    if (connect(fd, (sockaddr*)&addr, sizeof(addr)) < 0) {
+        close(fd);
+        transitionToIdle();
+        transitionToListening();
+        return;
+    }
+    heartbeatFd_ = fd;
+    lastPongTime_ = (long)time(nullptr);
+
+    // reader sub-thread: fills lastPongTime_ whenever "pong" arrives
+    std::thread([this, fd]() {
+        char buf[64];
+        while (heartbeatRunning_.load()) {
+            ssize_t n = recv(fd, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            lastPongTime_ = (long)time(nullptr);
+        }
+    }).detach();
+
+    while (heartbeatRunning_.load() && state_.load() == State::CONNECTED) {
+        const char* msg = "ping\n";
+        if (send(fd, msg, strlen(msg), MSG_NOSIGNAL) < 0) break;
+        std::this_thread::sleep_for(std::chrono::seconds(heartbeatIntervalSec_));
+        long since = (long)time(nullptr) - lastPongTime_.load();
+        if (since > heartbeatTimeoutSec_) {
+            fprintf(stderr, "[netcon] heartbeat timeout — peer unreachable\n");
+            break;
+        }
+    }
+
+    stopHeartbeat();
+    if (state_.load() == State::CONNECTED) {
+        transitionToIdle();
+        transitionToListening();
+    }
+}
+
+// function:heartbeatServerListenLoop — server role: opens heartbeatPort, accepts
+// one connection, hands off to heartbeatServerConnLoop. calls: socket, bind, listen,
+// accept, close.
+void Daemon::heartbeatServerListenLoop() {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { transitionToIdle(); transitionToListening(); return; }
+
+    int yes = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(cfg_.heartbeatPort);
+    addr.sin_addr.s_addr = INADDR_ANY;
+
+    if (bind(fd, (sockaddr*)&addr, sizeof(addr)) < 0 || listen(fd, 1) < 0) {
+        close(fd);
+        transitionToIdle();
+        transitionToListening();
+        return;
+    }
+    heartbeatListenFd_ = fd;
+
+    int connFd = accept(fd, nullptr, nullptr);
+    if (connFd < 0) return; // listen fd closed by stopHeartbeat
+    heartbeatFd_ = connFd;
+    heartbeatServerConnLoop(connFd);
+}
+
+// function:heartbeatServerConnLoop — server role: reads "ping\n" lines, replies
+// "pong\n" each time. on disconnect, drops the data link too and goes back to
+// pinging. calls: recv, send, transitionToIdle, transitionToListening.
+void Daemon::heartbeatServerConnLoop(int fd) {
+    char buf[64];
+    while (heartbeatRunning_.load()) {
+        ssize_t n = recv(fd, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        const char* pong = "pong\n";
+        send(fd, pong, strlen(pong), MSG_NOSIGNAL);
+    }
+    stopHeartbeat();
+    if (state_.load() == State::CONNECTED) {
+        fprintf(stderr, "[netcon] heartbeat link dropped — peer unreachable\n");
+        transitionToIdle();
+        transitionToListening();
+    }
+}
+
 // function:onLocalData — forwards data from a local unix client over TCP peer. drops if no active link. calls: send.
 void Daemon::onLocalData(const std::string& data) {
     int fd = tcpFd_.load();
@@ -189,7 +327,7 @@ void Daemon::start() {
     manager_->start();
     running_ = true;
 
-    // start as a server, let the 15s window handle the first ping
+    // start as a server, let the 2s window handle the first ping
     transitionToListening();
 
     std::thread(&Daemon::commandListenLoop, this).detach();
@@ -260,7 +398,7 @@ void Daemon::commandListenLoop() {
     close(srv);
 }
 
-// function:run — window scheduler loop. per 5-min clock window: pick random ping instant, try connect, adjust state, sleep to window end. calls: tryConnectPeer, createListenSocket, transitionToConnected, acceptLoop.
+// function:run — window scheduler loop. per 2s clock window: pick random ping instant, try connect, adjust state, sleep to window end. calls: tryConnectPeer, createListenSocket, transitionToConnected, acceptLoop.
 void Daemon::run() {
     using clock = std::chrono::steady_clock;
     auto boot = clock::now();
@@ -314,15 +452,15 @@ void Daemon::run() {
             state_ = State::IDLE;
         }
 
-        // do the ping (try to connect as client)
-        int fd = tryConnectPeer();
-        if (fd >= 0) {
-            transitionToConnected(fd);
-            continue;
+        // fire the ping attempt off-thread so it never eats the window; skip
+        // if a previous attempt is still in flight (guard against overlap)
+        bool expected = false;
+        if (pingInFlight_.compare_exchange_strong(expected, true)) {
+            std::thread(&Daemon::pingAttemptThread, this).detach();
+        } else {
+            // previous attempt still running → go back to being a server for now
+            transitionToListening();
         }
-
-        // ping failed → go back to being a server
-        transitionToListening();
 
         // wait until the end of this window so we don't spam the ping
         while (running_.load() && clock::now() < windowEnd) {

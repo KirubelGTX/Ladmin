@@ -29,6 +29,7 @@ import 'FileManagerPage.dart';
 import 'AlertMode.dart';
 import 'ActiveWindow.dart';
 import 'NotificationPage.dart';
+import 'ConnectionsPage.dart';
 
 
 
@@ -740,6 +741,7 @@ class _MainScreenState extends State<MainScreen> with SingleTickerProviderStateM
       _bigButton(label: 'Alert', icon: Icons.campaign, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AlertModePage()))),
       _bigButton(label: 'Active Window', icon: Icons.phone_android, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ActiveWindowPage()))),
       _bigButton(label: 'Notifications', icon: Icons.notifications, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationPage()))),
+      _bigButton(label: 'Connections', icon: Icons.cable, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ConnectionsPage()))),
     ];
     return Column(
       mainAxisSize: MainAxisSize.min,

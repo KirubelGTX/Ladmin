@@ -1,0 +1,1 @@
+/usr/bin/cc -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/threadsignaltest.dir/link.d CMakeFiles/threadsignaltest.dir/threadsignaltest.c.o -o ../run/threadsignaltest  ../libpcap.a

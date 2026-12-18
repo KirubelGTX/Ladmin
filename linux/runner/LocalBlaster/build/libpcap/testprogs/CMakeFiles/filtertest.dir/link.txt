@@ -1,0 +1,1 @@
+/usr/bin/cc -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/filtertest.dir/link.d CMakeFiles/filtertest.dir/filtertest.c.o -o ../run/filtertest  ../libpcap.a

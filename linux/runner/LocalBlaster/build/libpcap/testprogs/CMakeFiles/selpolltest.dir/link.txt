@@ -1,0 +1,1 @@
+/usr/bin/cc -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/selpolltest.dir/link.d CMakeFiles/selpolltest.dir/selpolltest.c.o -o ../run/selpolltest  ../libpcap.a

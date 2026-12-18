@@ -1,0 +1,1 @@
+/usr/bin/cc -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/capturetest.dir/link.d CMakeFiles/capturetest.dir/capturetest.c.o -o ../run/capturetest  ../libpcap.a

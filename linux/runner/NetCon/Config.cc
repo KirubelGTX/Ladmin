@@ -18,6 +18,7 @@ bool loadConfig(const std::string& path, Config& out) {
         while (!v.empty() && v.back() == '\r') v.pop_back();
         if (k == "peerHost") out.peerHost = v;
         else if (k == "port") out.port = std::stoi(v);
+        else if (k == "heartbeatPort") out.heartbeatPort = std::stoi(v);
         else if (k == "name") out.name = v;
     }
     return true;

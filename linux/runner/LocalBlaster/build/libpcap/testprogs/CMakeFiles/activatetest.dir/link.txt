@@ -1,0 +1,1 @@
+/usr/bin/cc -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/activatetest.dir/link.d CMakeFiles/activatetest.dir/activatetest.c.o -o ../run/activatetest  ../libpcap.a

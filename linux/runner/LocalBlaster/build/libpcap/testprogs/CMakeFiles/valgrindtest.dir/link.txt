@@ -1,0 +1,1 @@
+/usr/bin/cc -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/valgrindtest.dir/link.d CMakeFiles/valgrindtest.dir/valgrindtest.c.o -o ../run/valgrindtest  ../libpcap.a

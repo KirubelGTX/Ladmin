@@ -1,0 +1,1 @@
+/usr/bin/cc -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/fuzz_pcap.dir/link.d CMakeFiles/fuzz_pcap.dir/onefile.c.o CMakeFiles/fuzz_pcap.dir/fuzz_pcap.c.o -o ../../run/fuzz_pcap  ../../libpcap.a

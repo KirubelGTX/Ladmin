@@ -22,7 +22,7 @@ class _ActiveWindowPageState extends State<ActiveWindowPage> {
   Uint8List? _iconBytes;
   ui.Image? _iconImage;
   StreamSubscription<String>? _sub;
-  StreamSubscription<Uint8List>? _iconSub;
+  StreamSubscription<Uint8List?>? _iconSub;
 
   // function:initState — subscribes to activeWindowStream for live updates. calls: Layer2Bridge().activeWindowStream.listen.
   @override
@@ -33,6 +33,10 @@ class _ActiveWindowPageState extends State<ActiveWindowPage> {
       setState(() => _activeWindow = value);
     });
     _iconSub = Layer2Bridge().activeWindowIconStream.listen((bytes) async {
+      if (bytes == null) {
+        if (mounted) setState(() => _iconImage = null);
+        return;
+      }
       // decode raw RGBA 96x96 bytes into a ui.Image for RawImage widget 🖼️
       try {
         final completer = ui.ImmutableBuffer.fromUint8List(bytes);
@@ -97,15 +101,16 @@ class _ActiveWindowPageState extends State<ActiveWindowPage> {
                 ),
                 child: Row(
                   children: [
-                    if (_iconImage != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 12),
-                        child: RawImage(
-                          image: _iconImage,
-                          width: 48,
-                          height: 48,
-                        ),
-                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: _iconImage != null
+                          ? RawImage(
+                              image: _iconImage,
+                              width: 48,
+                              height: 48,
+                            )
+                          : const Icon(Icons.apps, color: Colors.white54, size: 48),
+                    ),
                     Expanded(
                       child: Text(
                         _formatActiveWindow(_activeWindow),
