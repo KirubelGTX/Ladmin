@@ -37,6 +37,7 @@ add_executable(${BINARY_NAME}
   "Loader.cc"
   "DaemonSocketManager.cc"
   "SocketManager.cc"
+  "SingleInstance.cc"
   "ActiveWindow.cc"
   "NotificationHistory.cc"
   "VideoManager.cc"

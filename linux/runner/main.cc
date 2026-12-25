@@ -1,4 +1,7 @@
+// main.cc — Ladmin entry point: relaunches as root, quits if another copy is alive,
+// then starts SocketManager and runs the GTK app.
 #include "my_application.h"
+#include "SingleInstance.h"
 #include <gtk/gtk.h>
 #include <unistd.h>
 
@@ -59,9 +62,12 @@ static void relaunch_as_root(int argc, char** argv) {
 
 
 
+// main — starts Ladmin; calls relaunch_as_root, OtherCopyAlive, Create, my_application_new, g_application_run.
 int main(int argc, char** argv) {
 
   relaunch_as_root(argc, argv);
+
+  if (OtherCopyAlive()) return 0; // another ladmin lives, bye 🚪
 
   Create(); // start SocketManager on /data/admin/mainsocket 🔌
 

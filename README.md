@@ -124,7 +124,7 @@ ladmin/
 │       └── NetCon/          # Standalone Tailscale-tunnel daemon (PC + Android)
 ```
 
-*Simplified overview — see **Full File Listing** below for every file (4 folders, 120 files).*
+*Simplified overview — see **Full File Listing** below for every file (4 folders, 123 files).*
 
 ---
 
@@ -191,7 +191,7 @@ No license information has been established in this project documentation. Refer
 
 ## Appendix: Full File Listing
 
-Every file in the project tree (4 folders, 120 files), one line each, grouped by folder — generated from a full directory dump so it stays in sync with what's actually on disk. Headers and vendored files that the dump skipped are described from their paired source file; real binaries are labeled by file type.
+Every file in the project tree (4 folders, 123 files), one line each, grouped by folder — generated from a full directory dump so it stays in sync with what's actually on disk. Headers and vendored files that the dump skipped are described from their paired source file; real binaries are labeled by file type.
 
 <details>
 <summary><strong>Click to expand full file listing</strong></summary>
@@ -234,6 +234,8 @@ Every file in the project tree (4 folders, 120 files), one line each, grouped by
 - **NotificationHistory.h** — declarations for the notification archive in NotificationHistory.cc.
 - **Reconstruction.cc** — Reconstruction.cc — pure math password reconstructor, zero dependencies. Given the masterPasswordHash and the full SSID (e.g...
 - **Reconstruction.h** — declarations for the hotspot password reconstructor in Reconstruction.cc.
+- **SingleInstance.cc** — quits-check: runs `pidof ladmin`, ignores own pid, says if another copy is alive.
+- **SingleInstance.h** — declares OtherCopyAlive() from SingleInstance.cc.
 - **SocketManager.cc** — SocketManager.cc — single unix socket manager for Ladmin PC side...
 - **VideoManager.cc** — VideoManager.cc — vd:cn / vd:sn / vd:cs handler. Spawns phoneview daemon (standalone GTK3+ffmpeg viewer) instead of decoding in-process...
 - **VideoManager.h** — declarations for the phoneview spawner in VideoManager.cc.
@@ -250,7 +252,7 @@ Every file in the project tree (4 folders, 120 files), one line each, grouped by
 - **dart_version.h** — vendored Dart SDK header with the Dart API version numbers.
 - **layer2_engine.cc** — layer2_engine.cc — Layer-2 packet SEND for Ladmin PC side...
 - **logs.cc** — logs.cc — simple ring buffer log store for Ladmin PC side. Stores up to 200 log entries, exposes get_log_count and get_log_entry so Dart can pull logs via FFI...
-- **main.cc** — entry point: relaunches as root via pkexec, starts SocketManager, runs the GTK app.
+- **main.cc** — entry point: relaunches as root via pkexec, exits if another ladmin is alive, starts SocketManager, runs the GTK app.
 - **my_application.cc** — GTK/Flutter window setup: starts Loader + WiFi monitor, X button minimizes.
 - **my_application.h** — GtkApplication class declaration for my_application.cc.
 - **password_manager.cc** — password_manager.cpp — full SHA-512 password storage in C++ using 3 locked files with majority vote...

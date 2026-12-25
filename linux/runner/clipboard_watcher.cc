@@ -16,6 +16,7 @@
 #include <cstring>
 #include <cstdint>
 #include <unistd.h>
+#include <poll.h>
 #include <sys/wait.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -31,6 +32,7 @@ extern "C" void notification_post(const char* message);
 #define CASHMEM_SOCK_PATH "/data/admin/SMD/command"
 #define LocalBlaster_COMMAND_SOCKET "/data/admin/LocalBlaster/command"
 #define STREAM_HEADER_SIZE 8
+#define CLIP_MAX_SEND_BYTES (256 * 1024)
 
 // running frame ID counter for outgoing clipboard frames, bumps by 1 every send
 static std::atomic<uint32_t> g_clipFrameId(0);
@@ -443,23 +445,16 @@ static int spawn_wlpaste_watch() {
   return readEnd;
 }
 
-// function:read_clipboard_text — blocks reading from the wl-paste pipe until it
-// receives a full chunk of clipboard text (wl-paste --watch writes one chunk per
-// copy event, then goes quiet until the next one). calls: read.
+// function:read_clipboard_text — reads one copy until the pipe is quiet for 200ms; calls: read, poll.
 static std::string read_clipboard_text(int pipeFd) {
   std::string result;
   char buf[4096];
+  struct pollfd waiter = {pipeFd, POLLIN, 0};
   while (true) {
     ssize_t n = read(pipeFd, buf, sizeof(buf));
-    if (n <= 0) {
-      // pipe closed (wl-paste died) or error
-      return result;
-    }
+    if (n <= 0) return result; // pipe closed (wl-paste died) or error
     result.append(buf, n);
-    if (n < (ssize_t)sizeof(buf)) {
-      // short read — wl-paste has gone quiet for now, treat this as one full chunk
-      break;
-    }
+    if (poll(&waiter, 1, 200) <= 0) break; // quiet for 200ms = copy finished 🤫
   }
   return result;
 }
@@ -478,6 +473,7 @@ static void send_clipboard_protocol(const std::string& utf8text) {
   while (end > start && isspace((unsigned char)utf8text[end - 1])) end--;
   if (end <= start) return;
   std::string trimmed = utf8text.substr(start, end - start);
+  if (trimmed.size() > CLIP_MAX_SEND_BYTES) return; // over 256 KB, never send 🚫
 
   {
     std::lock_guard<std::mutex> lock(g_last_local_copy_mutex);
@@ -501,8 +497,7 @@ static void send_clipboard_protocol(const std::string& utf8text) {
 
   notification_post("copied");
 
-  std::string preview = trimmed.substr(0, std::min<size_t>(trimmed.size(), 120));
-  push_log(("📋 Clipboard sent — frame id " + std::to_string(frameId) + " | preview: " + preview).c_str());
+  push_log(("📋 Clipboard sent — frame id " + std::to_string(frameId) + " | sent: " + trimmed).c_str());
 }
 
 // function:clipboard_watch_loop — spawns "wl-paste --watch cat" as a child process via
