@@ -307,6 +307,7 @@ static bool clip_try_grab_frame_by_id(uint32_t expectedId, std::string* outData)
       memcpy(&thisId, ringData + pos, sizeof(uint32_t));
       if (thisId == expectedId) {
         outData->assign((const char*)(ringData + pos + sizeof(uint32_t)), frameLen - sizeof(uint32_t));
+        memset(ringData + pos, 0, frameLen); // copied, now wipe this frame only (length + header stay) 🧽
         found = true;
       }
     }

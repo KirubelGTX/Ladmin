@@ -76,7 +76,7 @@ void ring_write_frame(StreamBlock* block, const uint8_t* data, uint32_t len, std
     }
 }
 
-// function:handle_stream_packet — handles one incoming 0x9998 payload: reassembles chunks per stream type and queues finished frames for the writer. calls: send_stream_debug_msg.
+// function:handle_stream_packet — handles one incoming 0x9998 payload: reassembles chunks and queues finished frames for the writer; calls: send_stream_debug_msg.
 void handle_stream_packet(const unsigned char* payload, int payloadLen, const std::string& streamType) {
     if (payloadLen < 7) return; // need ctrl 1B + len 4B + chunkIdx 2B
     if (payload[0] != 0x00) return; // only data frames handled for now (0xFF reserved for future control frames)
@@ -129,8 +129,6 @@ void handle_stream_packet(const unsigned char* payload, int payloadLen, const st
     if (reasm->buf.size() >= reasm->expectedLen) {
         if (inBlock->ptr) {
             if (reasm->expectedLen >= 4) {
-                uint32_t frameId = 0;
-                memcpy(&frameId, reasm->buf.data(), sizeof(uint32_t));
                 // enqueue completed frame — writer thread drains into ring, capture thread never blocks 🚀
                 {
                     std::lock_guard<std::mutex> wl(g_writeJobMutex);
@@ -143,17 +141,6 @@ void handle_stream_packet(const unsigned char* payload, int payloadLen, const st
                         g_writeJobCv.notify_one();
                     }
                 }
-                // only build + send FRAME_ARRIVED when a command client is actually listening — skip vd entirely 🎯
-                if (streamType != "vd") {
-                    bool anyCmd = false;
-                    {
-                        std::lock_guard<std::mutex> clock(clientsMutex);
-                        for (auto& c : clients) { if (c.isCommand) { anyCmd = true; break; } }
-                    }
-                    if (anyCmd) {
-                        send_stream_debug_msg("FRAME_ARRIVED: " + streamType + " " + std::to_string(frameId));
-                    }
-                }
             } else {
                 send_stream_debug_msg("STREAM_WARN: " + streamType + " frame too short to have a frame ID, dropped");
             }
@@ -163,7 +150,7 @@ void handle_stream_packet(const unsigned char* payload, int payloadLen, const st
     }
 }
 
-// function:stream_writer_thread — background worker: pops finished frames and writes them into the right ring with its per-stream mutex, exits on g_writeJobRunning=false after draining. calls: ring_write_frame.
+// function:stream_writer_thread — background worker: writes finished frames into their ring, then announces them; calls: ring_write_frame, send_stream_debug_msg.
 void stream_writer_thread() {
     while (true) {
         StreamWriteJob job;
@@ -183,6 +170,17 @@ void stream_writer_thread() {
         else continue;
         if (job.block && job.block->ptr) {
             ring_write_frame(job.block, job.data.data(), (uint32_t)job.data.size(), *m);
+            if (job.streamType == "vd") continue; // vd is never announced 🎯
+            bool anyCmd = false;
+            {
+                std::lock_guard<std::mutex> clock(clientsMutex);
+                for (auto& c : clients) { if (c.isCommand) { anyCmd = true; break; } }
+            }
+            if (anyCmd) { // frame is in the ring now, safe to shout 📣
+                uint32_t frameId = 0;
+                memcpy(&frameId, job.data.data(), sizeof(uint32_t));
+                send_stream_debug_msg("FRAME_ARRIVED: " + job.streamType + " " + std::to_string(frameId));
+            }
         }
     }
 }

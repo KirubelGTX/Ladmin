@@ -189,7 +189,7 @@ static bool ensure_video_in_mapped() {
         if (fd < 0) { sleep(3); continue; }
         struct stat st{};
         if (fstat(fd, &st) != 0) { close(fd); sleep(3); continue; }
-        void* p = mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+        void* p = mmap(nullptr, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         close(fd);
         if (p == MAP_FAILED) { sleep(3); continue; }
         if ((size_t)st.st_size < STREAM_HEADER_SIZE) { munmap(p, (size_t)st.st_size); sleep(3); continue; }
@@ -224,6 +224,7 @@ static std::string grab_notif_frame(uint32_t expectedId) {
 
         std::string found;
         bool foundIt = false;
+        uint32_t foundPos = 0, foundLen = 0;
 
         uint32_t pos = 0;
         while (pos != writePos) {
@@ -239,6 +240,7 @@ static std::string grab_notif_frame(uint32_t expectedId) {
                 if (thisId == expectedId) {
                     found.assign((const char*)(ring + pos + 4), frameLen - 4);
                     foundIt = true;
+                    foundPos = pos; foundLen = frameLen;
                     break;
                 }
             }
@@ -250,6 +252,7 @@ static std::string grab_notif_frame(uint32_t expectedId) {
         memcpy(&seqAfter, g_clipInPtr + 4, sizeof(uint32_t));
         if (seqAfter != seqBefore) { usleep(500); continue; }
 
+        if (foundIt) memset(ring + foundPos, 0, foundLen); // copied safely, wipe this frame only (length + header stay) 🧽
         return foundIt ? found : "";
     }
     return "";
@@ -273,6 +276,7 @@ static std::vector<uint8_t> grab_video_frame(uint32_t expectedId) {
 
         std::vector<uint8_t> found;
         bool foundIt = false;
+        uint32_t foundPos = 0, foundLen = 0;
 
         uint32_t pos = 0;
         while (pos != writePos) {
@@ -288,6 +292,7 @@ static std::vector<uint8_t> grab_video_frame(uint32_t expectedId) {
                 if (thisId == expectedId) {
                     found.assign(ring + pos + 4, ring + pos + 4 + (frameLen - 4));
                     foundIt = true;
+                    foundPos = pos; foundLen = frameLen;
                     break;
                 }
             }
@@ -299,6 +304,7 @@ static std::vector<uint8_t> grab_video_frame(uint32_t expectedId) {
         memcpy(&seqAfter, g_videoInPtr + 4, sizeof(uint32_t));
         if (seqAfter != seqBefore) { usleep(500); continue; }
 
+        if (foundIt) memset(ring + foundPos, 0, foundLen); // copied safely, wipe this frame only (length + header stay) 🧽
         return foundIt ? found : std::vector<uint8_t>{};
     }
     return {};

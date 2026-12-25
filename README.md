@@ -268,6 +268,8 @@ Every file in the project tree (4 folders, 123 files), one line each, grouped by
 
 #### `linux/runner/LocalBlaster/`
 
+LocalBlaster: too wide for 1 line, read `/linux/runner/LocalBlaster/README.txt`
+
 - **AutoStart.cc** — START_D_WLAN / START_D_AP and the startup "auto" file: skip the manual questions.
 - **AutoStart.h** — handle_auto_start + check_auto_file declarations.
 - **BigChunk.cc** — big mode (>500MB) sender helper: loads one 500MB chunk into a 505MB buffer.

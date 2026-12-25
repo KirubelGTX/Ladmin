@@ -10,6 +10,7 @@
 #include <thread>
 
 #include <atomic>
+#include <mutex>
 #include <cstring>
 #include <vector>
 #include <unistd.h>
@@ -36,6 +37,7 @@ static Dart_Port g_iconPort = ILLEGAL_PORT;
 // g_lastArrivedFrameId — the most recent frameId the daemon told us has fully arrived 📥
 static std::atomic<uint32_t> g_wantedFrameId{0};
 static std::atomic<uint32_t> g_lastArrivedFrameId{0};
+static std::mutex g_iconPostMutex; // keeps "which icon is wanted" + posting in step 🔒
 
 // g_videoInPtr/g_videoInSize — video_stream_in mmapped ONCE at first use and kept forever,
 // no more repeated CASHMEM connect/give/mmap/close per frame grab 🗺️
@@ -156,7 +158,7 @@ static bool ensure_video_in_mapped() {
         struct stat st{};
         if (fstat(fd, &st) != 0) { close(fd); sleep(3); continue; }
 
-        void* p = mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+        void* p = mmap(nullptr, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         close(fd);
         if (p == MAP_FAILED) { sleep(3); continue; }
 
@@ -187,6 +189,8 @@ static bool ensure_video_in_mapped() {
 static void grab_icon_frame(uint32_t expectedId) {
     if (g_iconPort == ILLEGAL_PORT) return;
     if (!ensure_video_in_mapped()) return;
+    static std::mutex grabMutex; // two threads can grab same icon, one at a time 🔒
+    std::lock_guard<std::mutex> grabLock(grabMutex);
 
     uint8_t* base     = (uint8_t*)g_videoInPtr;
     size_t   ringSize = g_videoInSize - STREAM_HEADER_SIZE;
@@ -202,6 +206,7 @@ static void grab_icon_frame(uint32_t expectedId) {
 
         std::vector<uint8_t> found;
         bool foundIt = false;
+        uint32_t foundPos = 0, foundLen = 0;
 
         uint32_t pos = 0;
         while (pos != writePos) {
@@ -219,6 +224,7 @@ static void grab_icon_frame(uint32_t expectedId) {
                     size_t pngLen = frameLen - 4;
                     found.assign(ring + pos + 4, ring + pos + 4 + pngLen);
                     foundIt = true;
+                    foundPos = pos; foundLen = frameLen;
                     break;
                 }
             }
@@ -231,12 +237,14 @@ static void grab_icon_frame(uint32_t expectedId) {
         if (seqAfter != seqBefore) { usleep(500); continue; }
 
         if (foundIt) {
+            memset(ring + foundPos, 0, foundLen); // copied safely, wipe this frame only (length + header stay) 🧽
             Dart_CObject obj;
             obj.type = Dart_CObject_kTypedData;
             obj.value.as_typed_data.type   = Dart_TypedData_kUint8;
             obj.value.as_typed_data.length = (intptr_t)found.size();
             obj.value.as_typed_data.values = found.data();
-            Dart_PostCObject_DL(g_iconPort, &obj);
+            std::lock_guard<std::mutex> postLock(g_iconPostMutex);
+            if (expectedId == g_wantedFrameId.load()) Dart_PostCObject_DL(g_iconPort, &obj); // stale icon never shown 🚫
         }
         return;
     }
@@ -302,33 +310,16 @@ static void icon_listener_loop() {
 extern "C" __attribute__((visibility("default"))) void active_window_handle(const char* payload) {
     std::string full(payload);
 
-    if (full == "[locked]" || full == "[unlocked]") {
-        if (g_iconPort != ILLEGAL_PORT) {
-            Dart_CObject nullObj;
-            nullObj.type = Dart_CObject_kNull;
-            Dart_PostCObject_DL(g_iconPort, &nullObj);
-        }
-    }
-
     // parse appName:packageName:WxH:frameId — strip last two parts 🎯
     std::string textPart = full;
+    uint32_t frameId = 0; // 0 = this packet has no icon
     size_t lastColon = full.rfind(':');
     if (lastColon != std::string::npos) {
         std::string maybeId = full.substr(lastColon + 1);
         bool isNum = !maybeId.empty();
         for (char c : maybeId) if (c < '0' || c > '9') { isNum = false; break; }
         if (isNum) {
-            uint32_t frameId = (uint32_t)strtoul(maybeId.c_str(), nullptr, 10);
-            if (frameId != 0) {
-                g_wantedFrameId.store(frameId);
-                if (g_lastArrivedFrameId.load() == frameId) {
-                    grab_icon_frame(frameId);
-                } else if (g_iconPort != ILLEGAL_PORT) {
-                    Dart_CObject nullObj;
-                    nullObj.type = Dart_CObject_kNull;
-                    Dart_PostCObject_DL(g_iconPort, &nullObj);
-                }
-            }
+            frameId = (uint32_t)strtoul(maybeId.c_str(), nullptr, 10);
             // also strip the WxH part before frameId
             std::string withoutId = full.substr(0, lastColon);
             size_t prevColon = withoutId.rfind(':');
@@ -339,6 +330,21 @@ extern "C" __attribute__((visibility("default"))) void active_window_handle(cons
             }
         }
     }
+
+    bool newIcon = false;
+    {
+        std::lock_guard<std::mutex> postLock(g_iconPostMutex);
+        if (frameId == 0 || frameId != g_wantedFrameId.load()) { // new or no icon → clear old one 🧹
+            g_wantedFrameId.store(frameId);
+            newIcon = (frameId != 0);
+            if (g_iconPort != ILLEGAL_PORT) {
+                Dart_CObject nullObj;
+                nullObj.type = Dart_CObject_kNull;
+                Dart_PostCObject_DL(g_iconPort, &nullObj);
+            }
+        }
+    }
+    if (newIcon && g_lastArrivedFrameId.load() == frameId) grab_icon_frame(frameId);
 
     g_phoneActiveWindow = textPart;
     if (g_activeWindowPort == ILLEGAL_PORT) return;

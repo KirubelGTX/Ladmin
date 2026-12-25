@@ -28,7 +28,7 @@ CashMem.cc      — talks to the CASHMEM daemon: gets fds, maps/unmaps all 10 st
 StreamSend.h    — outgoing stream job queue state + function declarations.
 StreamSend.cc   — reads frames from outgoing rings, chops them into chunks and sends them (async worker).
 StreamRecv.h    — incoming stream writer queue state + function declarations.
-StreamRecv.cc   — reassembles incoming stream chunks and writes finished frames into the incoming rings (async writer).
+StreamRecv.cc   — reassembles stream chunks, writes frames into incoming rings, then sends FRAME_ARRIVED (async writer).
 HashDisk.h      — HashTask/DiskTask structs, their queues and worker declarations.
 HashDisk.cc     — receiver workers: XXH64 verify thread + batch writer thread into the receive buffer.
 BigChunk.h      — load_big_chunk declaration.
@@ -70,6 +70,9 @@ Output:          build/LocalBlaster  (gradle copies it to res/raw/localblaster).
 - Known gap: a new SWITCH sent while SWITCH WAN is still waiting for the pipe is not blocked.
 - Known gap: SWITCH LOCAL with bad args goes to NAPPING but leaves the old listener running.
 
+- Fixed (NOT built/tested yet): FRAME_ARRIVED was sent before the frame was in the ring, so readers could miss it.
+- Known gap: send_best_effort can drop or cut a FRAME_ARRIVED line if a client socket buffer is full.
+
 === WHAT IS BUILT ===
 - Old single LocalBlaster.cc split into 23 units (.cc/.h), one job each, comments shrunk to 1 line per function.
 - "static" removed only on things shared between files.
@@ -78,6 +81,9 @@ Output:          build/LocalBlaster  (gradle copies it to res/raw/localblaster).
 - Every SWITCH sets an in-transition flag, so message-socket payloads get "in transition" and are dropped. Any SWITCH failure -> NAPPING + SWITCHR FAIL.
 - SWITCH WAN / SWITCH USB when already on that link just reply SWITCHR WAN / SWITCHR USB; SWITCH LOCAL always reconnects.
 - Daemon boots in WAN (main calls pipe_link_start); SWITCH WAN replies SWITCHR WAN only after the pipe connects (side thread, 100ms checks).
+
+- StreamRecv writer thread sends FRAME_ARRIVED only after ring_write_frame.
+- Rule: CASHMEM and LocalBlaster stay 100% identical on Linux and Android.
 
 === WHAT IS LEFT ===
 - Erase the LocalBlaster + libpcap block from CMakeLists.txt (regex given in chat, not confirmed applied).
