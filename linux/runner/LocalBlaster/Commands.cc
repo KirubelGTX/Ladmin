@@ -19,6 +19,7 @@
 #include "UsbLink.h"
 #include "PcapLink.h"
 #include "MacParse.h"
+#include "PhoneMac.h"
 #include "BlastSend.h"
 #include "SendAll.h"
 #include "AutoStart.h"
@@ -197,6 +198,22 @@ if (pcapSendHandle) {
         return;
     }
 
+    if (data == "IFACES") {
+        // reply "IFACES:a,b" = interfaces that have a real MAC, so the app only draws buttons
+        std::vector<std::string> names;
+        get_interface_list_string(names);
+        std::string reply = "IFACES:";
+        for (const auto& n : names) {
+            unsigned char m[6] = {0};
+            if (n == "lo" || n == "any" || !get_mac_of_interface(n, m)) continue;
+            if (!(m[0] | m[1] | m[2] | m[3] | m[4] | m[5])) continue;
+            if (reply.back() != ':') reply += ",";
+            reply += n;
+        }
+        send_to_client(fd, reply + "\n");
+        return;
+    }
+
     if (data == "STATUS") {
         if (mode == NAPPING) send_to_client(fd, "NAPPING\n");
         else if (g_linkMode == LINK_LOCAL) send_to_client(fd, "LAN\n");
@@ -275,7 +292,7 @@ if (pcapSendHandle) {
     }
 
     if (data.rfind("SWITCH LOCAL", 0) == 0) {
-        // parse: SWITCH LOCAL "iface" <sender mac> <receiver mac>
+        // parse: SWITCH LOCAL "iface" [<sender mac> <receiver mac>], no macs = find them here
         std::string _ifc;
         unsigned char _src[6], _dst[6];
         bool _ok = false;
@@ -288,7 +305,9 @@ if (pcapSendHandle) {
             size_t _b = (_a == std::string::npos) ? std::string::npos : _rest.find(' ', _a);
             size_t _c = (_b == std::string::npos) ? std::string::npos : _rest.find_first_not_of(' ', _b);
             size_t _e = _rest.find_last_not_of(' ');
-            if (_c != std::string::npos) {
+            if (_a == std::string::npos) {
+                _ok = get_mac_of_interface(_ifc, _src) && find_gateway_mac(_ifc, _dst);
+            } else if (_c != std::string::npos) {
                 _ok = parse_mac(_rest.substr(_a, _b - _a), _src) && parse_mac(_rest.substr(_c, _e - _c + 1), _dst);
             }
         }

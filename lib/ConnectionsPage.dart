@@ -1,9 +1,7 @@
-// ConnectionsPage.dart — mirrors Android's connection page: box shows mode
-// (NAPPING/LAN/USB/WAN), button opens picker to SWITCH modes. LOCAL mode
-// lists PC's own interfaces via "ip link" instead of hotspot devices,
-// always sends ff:ff:ff:ff:ff:ff as receiver mac.
+// ConnectionsPage.dart — UI only: box shows mode (NAPPING/LAN/USB/WAN), button
+// opens picker to SWITCH modes. LOCAL asks the daemon for interfaces (IFACES)
+// and sends the picked name, the daemon finds the MACs itself.
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'layer2_bridge.dart';
 
@@ -19,6 +17,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
   bool switching = false;
   StreamSubscription<String>? _sub;
 
+  // function:initState — listens to daemon replies and asks current mode. calls: _onLog, sendCommand.
   @override
   void initState() {
     super.initState();
@@ -26,11 +25,13 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     _bridge.sendCommand("STATUS");
   }
 
-  // function:_onLog — strips "📋 command: " prefix and matches STATUS/SWITCHR replies. calls: setState.
+  // function:_onLog — strips "📋 command: " prefix and matches STATUS/IFACES/SWITCHR replies. calls: setState, _openLocalPicker.
   void _onLog(String msg) {
     final t = msg.replaceFirst(RegExp(r'^📋 command: '), '').trim();
     if (t == "NAPPING" || t == "LAN" || t == "USB" || t == "WAN") {
       setState(() => connMode = t);
+    } else if (t.startsWith("IFACES:")) {
+      _openLocalPicker(t.substring(7).split(',').where((n) => n.isNotEmpty).toList());
     } else if (t == "SWITCHR WAN") {
       setState(() { connMode = "WAN"; switching = false; });
     } else if (t == "SWITCHR USB") {
@@ -43,25 +44,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     }
   }
 
-  // function:_getInterfaces — runs "ip link", parses interface names + macs. calls: Process.run.
-  Future<List<MapEntry<String, String>>> _getInterfaces() async {
-    final result = await Process.run('ip', ['link']);
-    final lines = (result.stdout as String).split('\n');
-    final List<MapEntry<String, String>> ifaces = [];
-    String? currentName;
-    for (final line in lines) {
-      final nameMatch = RegExp(r'^\d+: ([^:@]+)[:@]').firstMatch(line);
-      if (nameMatch != null) currentName = nameMatch.group(1);
-      final macMatch = RegExp(r'link/ether ([0-9a-f:]{17})').firstMatch(line);
-      if (macMatch != null && currentName != null) {
-        ifaces.add(MapEntry(currentName, macMatch.group(1)!));
-        currentName = null;
-      }
-    }
-    return ifaces;
-  }
-
-  // function:_openSwitchSheet — shows mode options based on connMode. calls: _getInterfaces, _bridge.sendCommand.
+  // function:_openSwitchSheet — shows mode options based on connMode. calls: _bridge.sendCommand.
   void _openSwitchSheet() {
     final options = connMode == "NAPPING"
         ? ["WAN", "USB", "LOCAL"]
@@ -79,7 +62,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
               setState(() => switching = true);
               _bridge.sendCommand("SWITCH $opt");
             } else if (opt == "LOCAL") {
-              _openLocalPicker();
+              _bridge.sendCommand("IFACES");
             }
           },
         )).toList(),
@@ -87,35 +70,34 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     );
   }
 
-  // function:_openLocalPicker — lists PC interfaces, on pick sends SWITCH LOCAL. calls: _getInterfaces, _bridge.sendCommand.
-  void _openLocalPicker() async {
-    final ifaces = await _getInterfaces();
-    if (!mounted) return;
+  // function:_openLocalPicker — shows daemon's interfaces, on pick sends SWITCH LOCAL. calls: _bridge.sendCommand.
+  void _openLocalPicker(List<String> ifaces) {
     showModalBottomSheet(
       context: context,
       builder: (ctx) => Column(
         mainAxisSize: MainAxisSize.min,
         children: ifaces.isEmpty
             ? [const ListTile(title: Text("No interfaces found"))]
-            : ifaces.map((e) => ListTile(
-                title: Text(e.key),
-                subtitle: Text(e.value),
+            : ifaces.map((name) => ListTile(
+                title: Text(name),
                 onTap: () {
                   Navigator.pop(ctx);
                   setState(() => switching = true);
-                  _bridge.sendCommand('SWITCH LOCAL "${e.key}" ${e.value} ff:ff:ff:ff:ff:ff');
+                  _bridge.sendCommand('SWITCH LOCAL "$name"');
                 },
               )).toList(),
       ),
     );
   }
 
+  // function:dispose — stops listening to daemon replies. calls: cancel.
   @override
   void dispose() {
     _sub?.cancel();
     super.dispose();
   }
 
+  // function:build — draws mode box, switch button and spinner. calls: _openSwitchSheet.
   @override
   Widget build(BuildContext context) {
     return Scaffold(

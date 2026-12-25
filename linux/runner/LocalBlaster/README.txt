@@ -15,6 +15,8 @@ MacParse.h      — declarations of number/MAC parsing + interface MAC lookup.
 MacParse.cc     — parses numbers/MACs, reads an interface MAC from the kernel, reads receiver.txt.
 PcapLink.h      — declarations of the pcap handles, safe send, interface list/find/open.
 PcapLink.cc     — owns the libpcap capture + transmit handles and lists/finds/opens interfaces.
+PhoneMac.h      — declaration of find_gateway_mac (phone hotspot MAC lookup).
+PhoneMac.cc     — finds the phone's MAC when the phone is the hotspot (gateway): reads gateway IP from /proc/net/route, then its MAC from /proc/net/arp.
 UsbLink.h       — LinkMode enum + g_linkMode + usbc.so function pointers (extern).
 UsbLink.cc      — defines the USB link state (LOCAL pcap vs USB switch).
 BlastSend.h     — declarations of the blast_* send functions.
