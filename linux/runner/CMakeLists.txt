@@ -28,6 +28,7 @@ add_executable(${BINARY_NAME}
   "Notification.cc"
   "wifi_controller.cc"
   "protocol.cc"
+  "AdbManager.cc"
   "dancer_helper.cc"
   "connection_handler.cc"
   "FileManager.cc"
@@ -104,6 +105,7 @@ target_include_directories(${BINARY_NAME} PRIVATE ${SDBUSCPP_INCLUDE_DIRS})
 target_link_libraries(${BINARY_NAME} PRIVATE ${FFMPEG_LIBRARIES})
 target_include_directories(${BINARY_NAME} PRIVATE ${FFMPEG_INCLUDE_DIRS})
 target_link_libraries(${BINARY_NAME} PRIVATE pcap_static)
+target_link_libraries(${BINARY_NAME} PRIVATE pthread)
 
 
 # ssid_picker — standalone popup binary, separate from the main Ladmin runner,

@@ -3,6 +3,5 @@
 #pragma once
 #include <string>
 
-// function:protocol_handle — call this from on_packet with the raw packet text.
-// returns true if packet was handled by protocol, false if caller should log it raw.
+// function:protocol_handle — handles a raw packet, false means caller logs it. calls: see protocol.cc.
 bool protocol_handle(const std::string& text);

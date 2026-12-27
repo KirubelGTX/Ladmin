@@ -8,13 +8,11 @@
 #include "Notification.h"
 #include "dancer_helper.h"
 #include "connection_handler.h"
-#include "Notification.h"
+#include "AdbManager.h"
 #include "FileManager.h"
 #include "FileBrowser.h"
 #include <string>
 #include <vector>
-#include <sstream>
-#include <cstdio>
 #include <unistd.h>
 #include <chrono>
 
@@ -37,9 +35,7 @@ void fl_handle_snca(const std::string& sender, const std::string& payload);
 void fl_handle_rc(const std::string& sender, const std::string& payload);
 void fl_handle_rcc(const std::string& sender, const std::string& payload);
 
-// function:protocol_handle — traffic cop. parses packet, dispatches drq to dancer_helper,
-// handles echo reply from Android (plain text or structured). calls: dancer_helper_handle_drq,
-// dancer_helper_notify_echo, send_packet, push_log.
+// function:protocol_handle — parses packet and dispatches it. calls: dancer_helper, AdbManager, FileBrowser, VideoManager, send_packet, push_log.
 bool protocol_handle(const std::string& text) {
     // format: signal|sender:receiver|mode|payload
     std::vector<std::string> parts;
@@ -95,76 +91,16 @@ bool protocol_handle(const std::string& text) {
         }
         if (sigCmd == "rrr") { connection_handle_rrr(payload); return true; }
         if (sigCmd == "adb") {
-            // split payload by ':' to check context block [0] 🎯
-            std::vector<std::string> sub;
-            {
-                std::string s = payload;
-                size_t pos;
-                while ((pos = s.find(':')) != std::string::npos) {
-                    sub.push_back(s.substr(0, pos));
-                    s = s.substr(pos + 1);
-                }
-                sub.push_back(s);
-            }
-            const std::string context = sub.empty() ? "" : sub[0];
+            // split only on the FIRST colon — context, then raw rest (may itself contain colons,
+            // e.g. "[192.168.1.1:56738]"). AdbManager owns everything from here. 🎯
+            const size_t firstColon = payload.find(':');
+            const std::string context = (firstColon == std::string::npos) ? payload : payload.substr(0, firstColon);
+            const std::string rest = (firstColon == std::string::npos) ? "" : payload.substr(firstColon + 1);
 
-            if (context == "list_request") {
-                push_log("📱 ADB DEVICES requested");
-                std::string adbOut;
-                {
-                    FILE* pipe = popen("adb devices", "r");
-                    if (pipe) {
-                        char buf[256];
-                        while (fgets(buf, sizeof(buf), pipe)) adbOut += buf;
-                        pclose(pipe);
-                    }
-                }
-                // parse: skip "List of devices attached", collect serials
-                std::vector<std::string> serials;
-                std::string line;
-                std::istringstream iss(adbOut);
-                while (std::getline(iss, line)) {
-                    if (line.empty() || line.find("List of devices") != std::string::npos) continue;
-                    size_t tab = line.find('\t');
-                    if (tab == std::string::npos) continue;
-                    std::string serial = line.substr(0, tab);
-                    while (!serial.empty() && serial.back() == ' ') serial.pop_back();
-                    if (!serial.empty()) serials.push_back(serial);
-                }
-                std::string reply = "cm:adb|LA:AA|device_count:" + std::to_string(serials.size());
-                for (const auto& s : serials) reply += ":" + s;
-                send_packet(reply.c_str());
-                push_log(("📱 ADB response → " + reply).c_str());
-                Notification::post(reply.c_str());
-                return true;
-            }
-
-            if (context == "oblivion") {
-                push_log("☠️ Oblivion — disconnecting all ADB devices");
-                system("adb disconnect");
-                return true;
-            }
-
-            if (context == "yeet") {
-                const std::string ip = sub.size() > 1 ? sub[1] : "";
-                const std::string port = sub.size() > 2 ? sub[2] : "";
-                const std::string target = port.empty() ? ip : (ip + ":" + port);
-                std::string cmd = "adb disconnect " + target;
-                push_log(("🗑️ Yeet → " + target).c_str());
-                system(cmd.c_str());
-                return true;
-            }
-
-            if (context == "connect_request") {
-                const std::string ip = sub.size() > 1 ? sub[1] : "";
-                const std::string port = sub.size() > 2 ? sub[2] : "";
-                const std::string target = port.empty() ? ip : (ip + ":" + port);
-                push_log(("📡 ADB IP: " + target).c_str());
-                Notification::post(target.c_str());
-                std::string cmd = "adb connect " + target;
-                system(cmd.c_str());
-                return true;
-            }
+            if (context == "list_request") { adb_list_devices(); return true; }
+            if (context == "oblivion") { adb_oblivion(); return true; }
+            if (context == "yeet") { adb_yeet(rest); return true; }
+            if (context == "connect_request") { adb_connect(rest); return true; }
             return true;
         }
         return false;

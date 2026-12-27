@@ -176,6 +176,13 @@ A few things worth knowing when reading the code, straight from the files' own h
 
 ---
 
+## Status
+
+**Working:**
+- ADB device list reaches the phone with full `ip:port`.
+
+---
+
 ## Disclaimer
 
 Ladmin is the desktop half of a system that can mirror a phone's screen and foreground app, transfer and browse its files, sync its clipboard, and send it raw commands. Use it only with devices you own or are explicitly authorized to manage.
@@ -216,6 +223,8 @@ Every file in the project tree (4 folders, 123 files), one line each, grouped by
 
 - **ActiveWindow.cc** — ActiveWindow.cc — holds the phone's currently active app/window package name for Ladmin PC side...
 - **ActiveWindow.h** — declarations for ActiveWindow.cc (the phone's active app package).
+- **AdbManager.cc** — runs adb list/connect/disconnect as uid 1000, oblivion (killall adb) as root.
+- **AdbManager.h** — declarations for the ADB operations in AdbManager.cc.
 - **AvalancheEngine.cc** — AvalancheEngine.cpp — XXH3 64-bit file integrity engine for wadmin PC side. Computes XXH3 64-bit hash of reassembled file bytes for transfer verification...
 - **AvalancheEngine.h** — declarations for the XXH3 hash functions in AvalancheEngine.cc.
 - **CASHMEM.cc** — CASHMEM.cc - Centralized Admin Shared Memory daemon (SMD) Owns named memfd-backed shared memory blocks, hands out real fds via SCM_RIGHTS...
@@ -257,7 +266,7 @@ Every file in the project tree (4 folders, 123 files), one line each, grouped by
 - **my_application.h** — GtkApplication class declaration for my_application.cc.
 - **password_manager.cc** — password_manager.cpp — full SHA-512 password storage in C++ using 3 locked files with majority vote...
 - **phoneview.cc** — phoneview.cc — standalone phone screen viewer for Ladmin PC side. Opens a resizable GTK3 window, mmaps ONE CASHMEM block, and renders frames as they arrive...
-- **protocol.cc** — protocol.cc — PC-side protocol traffic cop. receives cm:drq, cm:ech, FL:, fo: signals from Android and dispatches to the right handler...
+- **protocol.cc** — protocol.cc — PC-side protocol traffic cop. receives cm:drq, cm:ech, FL:, fo: signals from Android and dispatches to the right handler... Forwards cm:adb to AdbManager.cc.
 - **protocol.h** — declarations for the protocol traffic cop in protocol.cc (protocol_handle).
 - **ssid_picker.cc** — ssid_picker.cc — tiny standalone popup tool for Ladmin...
 - **usbc.c** — PC-side raw USB bulk client source, built into usbc.so.
