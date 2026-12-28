@@ -86,8 +86,6 @@ class _FileManagerPageState extends State<FileManagerPage> {
 
   // _applyPhoneListing — parses [item.folder,item.file,...] reply and updates the active phone tab's entries
   void _applyPhoneListing(String raw) {
-    // ignore stray empty reply — not a real listing 🛑
-    if (raw.trim() == '[]') return;
     // strip [ ]
     String inner = raw.trim();
     if (inner.startsWith('[')) inner = inner.substring(1);
